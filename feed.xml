@@ -4,10 +4,167 @@
   <id>https://stephenbussey.com</id>
   <link href="https://stephenbussey.com"/>
   <link href="https://stephenbussey.com/feed.xml" rel="self"/>
-  <updated>2022-04-13T13:02:00-04:00</updated>
+  <updated>2026-12-14T07:00:00-05:00</updated>
   <author>
     <name>Stephen Bussey</name>
   </author>
+  <entry>
+    <title>Use 1Password to Manage Local Elixir Environment Variables</title>
+    <link rel="alternate" href="https://stephenbussey.com/2026/12/14/use-1password-to-manage-local-elixir-environment-variables.html"/>
+    <id>https://stephenbussey.com/2026/12/14/use-1password-to-manage-local-elixir-environment-variables.html</id>
+    <published>2026-12-14T07:00:00-05:00</published>
+    <updated>2026-12-14T12:46:20-05:00</updated>
+    <author>
+      <name>Stephen Bussey</name>
+    </author>
+    <content type="html">&lt;p&gt;(No AI used in writing this post.)&lt;/p&gt;
+
+&lt;p&gt;I absolutely love 1Password. I&amp;rsquo;ve been using it since 2014 and will probably always use it on my personal and professional work, at least for the foreseeable future. Ideally, I can keep everything sensitive in it and setup hooks to get the information out when I need it.&lt;/p&gt;
+
+&lt;p&gt;Of course, I want to keep all of my local developer secrets in it. And preferably I can do this in a way that&amp;rsquo;s a bit more seamless than &amp;ldquo;store sensitive secrets as a file.&amp;rdquo;&lt;/p&gt;
+
+&lt;p&gt;Good news, this is possible with 1Password&amp;rsquo;s (somewhat new) developer environment feature. Let me show you how it&amp;rsquo;s done. This article is Elixir-specific, although the general technique would really work anywhere.&lt;/p&gt;
+
+&lt;h1&gt;Foundations&lt;/h1&gt;
+
+&lt;p&gt;Real quick, there&amp;rsquo;s a few requirements for local environment setup that I want to lay:&lt;/p&gt;
+
+&lt;ul&gt;
+&lt;li&gt;Secrets can never be exposed to Git&lt;/li&gt;
+&lt;li&gt;Secrets are shared among developers&lt;/li&gt;
+&lt;li&gt;Developers have a way to setup persistent config overrides based on their environment / needs&lt;/li&gt;
+&lt;li&gt;Secrets are easy to update and avoid conflicts over time&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;p&gt;We&amp;rsquo;ll look at an older way of doing this, and a better way with 1Password Dev Environments.&lt;/p&gt;
+
+&lt;p&gt;By the way, &lt;em&gt;never&lt;/em&gt; commit your secrets into Git. Even if you&amp;rsquo;re feeling lazy or &amp;ldquo;it will never be an issue&amp;rdquo;, that&amp;rsquo;s how you get pwned one day. And once it&amp;rsquo;s in Git, it&amp;rsquo;s actually really hard to scrub a secret out fully.&lt;/p&gt;
+
+&lt;h1&gt;Application Config in Elixir (Old Way)&lt;/h1&gt;
+
+&lt;p&gt;Elixir has application config files for setting up your application. We&amp;rsquo;re used to having separate configs per environment, but that&amp;rsquo;s actually just a default pattern provided by Elixir:&lt;/p&gt;
+
+&lt;pre&gt;&lt;code class="elixir"&gt;import_config &amp;quot;#{config_env()}.exs&amp;quot;
+&lt;/code&gt;&lt;/pre&gt;
+
+&lt;p&gt;This is what makes &lt;code&gt;config/dev.exs&lt;/code&gt; work vs &lt;code&gt;config/prod.exs&lt;/code&gt;. We can extend this concept to also include secret files that aren&amp;rsquo;t checked into Git.&lt;/p&gt;
+
+&lt;p&gt;If you&amp;rsquo;re like me, you may have something like this at the bottom of your &lt;code&gt;config/dev.exs&lt;/code&gt; file:&lt;/p&gt;
+
+&lt;pre&gt;&lt;code class="elixir"&gt;for config &amp;lt;- &amp;quot;./secret/dev*.exs&amp;quot; |&amp;gt; Path.expand(__DIR__) |&amp;gt; Path.wildcard() do
+  import_config config
+end
+&lt;/code&gt;&lt;/pre&gt;
+
+&lt;p&gt;This makes the config process secrets like &lt;code&gt;config/secret/dev-oauth.exs&lt;/code&gt;. Then, we exclude the &lt;code&gt;config/secret&lt;/code&gt; folder from Git and distribute the files to other developers.&lt;/p&gt;
+
+&lt;p&gt;What I used to do is setup files in 1Password and then have devs pull these files down when they changed. Of course, this is a huge PITA and the natural end-state is to prefer 1 mega file instead of smaller files.&lt;/p&gt;
+
+&lt;p&gt;So the next iteration was to use a &lt;code&gt;setup-config.sh&lt;/code&gt; script (connected to Mix task) that runs something like the following:&lt;/p&gt;
+
+&lt;pre&gt;&lt;code&gt;op read &amp;quot;op://Engineering/SECRET_ID/dev-oauth.exs&amp;quot; &amp;gt; config/secret/dev-oauth.exs
+op read &amp;quot;op://Engineering/SECRET_ID/dev-api.exs&amp;quot; &amp;gt; config/secret/dev-api.exs
+&lt;/code&gt;&lt;/pre&gt;
+
+&lt;p&gt;This &lt;em&gt;works&lt;/em&gt;, but is still a pain. Secrets are easily shared and synced across devs, but updating the secret can be a pain and is prone to merge conflicts. That&amp;rsquo;s because we&amp;rsquo;re syncing the files via 1Password vaults, not a mergeable Git environment.&lt;/p&gt;
+
+&lt;p&gt;This left me wanting a different solution, which came naturally when I saw 1P Dev Env.&lt;/p&gt;
+
+&lt;h1&gt;1Password Developer Environments&lt;/h1&gt;
+
+&lt;p&gt;1Password Developer Environments are a very simple concept. They store key/value pairs outside of a vault. Each KV pair is its own entry, so there&amp;rsquo;s no merge conflicts. Here&amp;rsquo;s what that looks like (very simple):&lt;/p&gt;
+
+&lt;div style="text-align: center"&gt;
+  &lt;img src="/images/1p-dev-env/env.png" alt="1Password Dev Env visual" style="border: 1px solid #ccc" /&gt;
+&lt;/div&gt;
+
+&lt;p&gt;From here, you can map the environment to a local &lt;code&gt;.env&lt;/code&gt; file of your choosing. This &amp;ldquo;file&amp;rdquo; is actually a pipe, and requires authentication to 1Password before it can be accessed for a short period of time.&lt;/p&gt;
+
+&lt;p&gt;We can leverage this piped file locally in Elixir, although it&amp;rsquo;s not as easy as you&amp;rsquo;d expect. Let&amp;rsquo;s take a look.&lt;/p&gt;
+
+&lt;h1&gt;Using Dev Env Locally (New Way)&lt;/h1&gt;
+
+&lt;p&gt;I wanted to mirror my local setup as close to prod as possible. In prod, I actually don&amp;rsquo;t use &lt;code&gt;config/prod.exs&lt;/code&gt; very often. Instead I use &lt;code&gt;config/runtime.exs&lt;/code&gt; with a prod check. This is because secrets are available only at runtime, and not in the compilation environment. This is &lt;em&gt;different&lt;/em&gt; than how local works, where secrets exist both at compile and runtime.&lt;/p&gt;
+
+&lt;p&gt;So, the approach I&amp;rsquo;ll show you operates entirely out of &lt;code&gt;config/runtime.exs&lt;/code&gt;. You can still keep config in the &lt;code&gt;dev.exs&lt;/code&gt; file, but no secrets should be accessed there.&lt;/p&gt;
+
+&lt;p&gt;To &lt;code&gt;config/runtime.exs&lt;/code&gt;, I added the following:&lt;/p&gt;
+
+&lt;pre&gt;&lt;code class="elixir"&gt;# Hacky bit to get .env file loaded (1Password virtual file) and read the dev configs without shipping them into prod
+if config_env() == :dev do
+  env_path = Path.expand(&amp;quot;config/.env&amp;quot;, File.cwd!())
+
+  # Reading the FIFO blocks forever when 1Password isn&amp;#39;t running or is locked
+  read_env = fn -&amp;gt;
+    task = Task.async(fn -&amp;gt; :prim_file.read_file(env_path) end)
+
+    case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, contents}} -&amp;gt; contents
+      {:ok, {:error, reason}} -&amp;gt; raise &amp;quot;Could not read config/.env: #{inspect(reason)}&amp;quot;
+      nil -&amp;gt; raise &amp;quot;Timed out reading config/.env. Is 1Password running and unlocked?&amp;quot;
+    end
+  end
+
+  # Read twice to force 1Password to always serve a fresh version of the buffer. Really weird issue due to it being a piped file?
+  _throw_away = read_env.()
+
+  # Read manually due to the piping issue.
+  contents = read_env.()
+
+  if !String.starts_with?(contents, &amp;quot;#&amp;quot;) do
+    raise &amp;quot;1Password environment failed to initialize properly. Something is up with the piped virtual file. Just try to reload and it should work.&amp;quot;
+  end
+
+  {:ok, vars} = Dotenvy.Parser.parse(contents, %{})
+
+  # Map.new(vars, fn {k, v} -&amp;gt; {k, String.slice(v, 0, 5)} end) |&amp;gt; IO.inspect()
+  System.put_env(vars)
+
+  # Cannot import_config in runtime.exs, so have to do it this way
+  for file &amp;lt;- &amp;quot;runtime/dev/*.exs&amp;quot; |&amp;gt; Path.expand(__DIR__) |&amp;gt; Path.wildcard() do
+    file_config = Config.Reader.read!(file, env: config_env(), target: config_target())
+
+    Enum.map(file_config, fn {app, _} -&amp;gt; {app, Application.get_all_env(app)} end)
+    |&amp;gt; Config.Reader.merge(file_config)
+    |&amp;gt; Application.put_all_env(persistent: true)
+  end
+end
+&lt;/code&gt;&lt;/pre&gt;
+
+&lt;p&gt;This script will read the &lt;code&gt;config/.env&lt;/code&gt; file, parse it using Dotenvy, put those variables into the local environment, and then call various &lt;code&gt;runtime/dev/config-X.exs&lt;/code&gt; files.&lt;/p&gt;
+
+&lt;p&gt;Okay, it&amp;rsquo;s a bit hacky. Because of the piped file situation, we have to handle a variety of circumstances. A dev may not have 1Password started on their computer. 1Password may be locked and they didn&amp;rsquo;t use their fingerprint to unlock it quickly enough. Or there may be an issue with the piped file (this happens.)&lt;/p&gt;
+
+&lt;p&gt;Each file in &lt;code&gt;runtime/dev/*.exs&lt;/code&gt; is a small Mix Config that can safely use &lt;code&gt;System.get_env/1&lt;/code&gt; in it. For example:&lt;/p&gt;
+
+&lt;pre&gt;&lt;code class="elixir"&gt;# config/runtime/dev/aws.exs
+import Config
+
+config :ex_aws, :s3,
+  access_key_id: Super.System.Env.fetch!(&amp;quot;AWS_ACCESS_KEY_ID&amp;quot;),
+  secret_access_key: Super.System.Env.fetch!(&amp;quot;AWS_SECRET_ACCESS_KEY&amp;quot;),
+  region: &amp;quot;us-east-1&amp;quot;,
+  bucket: &amp;quot;supered-dev&amp;quot;
+&lt;/code&gt;&lt;/pre&gt;
+
+&lt;p&gt;These files are split this way just to keep &lt;code&gt;runtime.exs&lt;/code&gt; tame. Otherwise it gets very long and can be hard to stay organized.&lt;/p&gt;
+
+&lt;h1&gt;End Result&lt;/h1&gt;
+
+&lt;p&gt;When I start my dev server locally, I get a prompt to scan my fingerprint. When I do this, the environment is made available to the app and it boots up. Let&amp;rsquo;s look at some pros and cons:&lt;/p&gt;
+
+&lt;ul&gt;
+&lt;li&gt;Pro: The app follows the same initiation flow as production&lt;/li&gt;
+&lt;li&gt;Pro: Secrets are not put into Git&lt;/li&gt;
+&lt;li&gt;Pro: Secrets are &amp;ldquo;mergeable&amp;rdquo; because the environment is KV pairs&lt;/li&gt;
+&lt;li&gt;Pro: The runtime/config files are committed and auditable via Git, and could be made to work identically to production&lt;/li&gt;
+&lt;li&gt;Con: The setup is janky due to nuances of piped files and how it gets initialized / read&lt;/li&gt;
+&lt;li&gt;Con: Honestly don&amp;rsquo;t have any more cons&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;p&gt;I&amp;rsquo;m really liking this setup. I plan to use it for all shared Elixir apps going forward. For solo apps, I&amp;rsquo;ll just use the gitignored config approach, because it&amp;rsquo;s simpler.&lt;/p&gt;
+</content>
+  </entry>
   <entry>
     <title>React in LiveView: How and Why?</title>
     <link rel="alternate" href="https://stephenbussey.com/2022/04/13/react-in-liveview-how-and-why.html"/>
@@ -533,226 +690,6 @@ through &lt;a href="https://pragprog.com/titles/sbsockets/real-time-phoenix/" ta
 &lt;p&gt;There is a discount that is active on Pragmatic right now. You can get the Real-Time Phoenix ebook for 50% off, which is insane. You will not get a better price for as long as I can anticipate.&lt;/p&gt;
 
 &lt;p&gt;You can use the coupon code &lt;strong&gt;Frameworks2020&lt;/strong&gt; for 50% off. This expires on May 17, 2020, although I&amp;rsquo;m not sure at what time. Purchase the book on &lt;a href="https://pragprog.com/book/sbsockets/real-time-phoenix" target="_blank"&gt;Pragmatic Bookshelf&lt;/a&gt; with this coupon code to redeem your 50% off! You can see which other books are available for this deal in the &lt;a href="https://media.pragprog.com/newsletters/2020-05-11.html" target="_blank"&gt;Pragmatic Newsletter&lt;/a&gt;.&lt;/p&gt;
-</content>
-  </entry>
-  <entry>
-    <title>Verifying Queries with Ecto's prepare_query Callback</title>
-    <link rel="alternate" href="https://stephenbussey.com/2019/12/30/verifying-queries-with-ecto-s-prepare-query.html"/>
-    <id>https://stephenbussey.com/2019/12/30/verifying-queries-with-ecto-s-prepare-query.html</id>
-    <published>2019-12-30T13:28:00-05:00</published>
-    <updated>2022-04-14T23:20:14-04:00</updated>
-    <author>
-      <name>Stephen Bussey</name>
-    </author>
-    <content type="html">&lt;p&gt;You can use many different techniques to build and scale Software as a Service applications. One technique that is very popular is
-to use a single database for multiple paying customers. This multi-tenant approach to SaaS works well for many people, but there are
-a few dangers to look out for. The biggest danger is the risk of cross-tenant data leaking. I consider this the worst possible scenario
-for a multi-tenant SaaS application, even beyond a full system outage.&lt;/p&gt;
-
-&lt;p&gt;In this post, we&amp;rsquo;re going to look at a technique to guarantee that cross-tenant leaks don&amp;rsquo;t happen in an Elixir application. We&amp;rsquo;ll be
-looking at Ecto&amp;rsquo;s new(ish) &lt;code&gt;prepare_query&lt;/code&gt; callback and how it can be used to inspect (almost) every query that goes through your
-application. I&amp;rsquo;ll discuss how I test drove a query inspector to inspect every query for tenancy.&lt;/p&gt;
-
-&lt;p&gt;The ultimate goal of this post is to serve as a light reference for how I navigated the &lt;code&gt;Ecto.Query&lt;/code&gt; struct to implement
-the tenancy enforcer. The biggest challenge that I faced was understanding what went into the structure and how to walk it.&lt;/p&gt;
-
-&lt;p&gt;Let&amp;rsquo;s first look at what &lt;code&gt;prepare_query&lt;/code&gt; is.&lt;/p&gt;
-
-&lt;h2&gt;Ecto&amp;rsquo;s &lt;code&gt;prepare_query&lt;/code&gt; Callback&lt;/h2&gt;
-
-&lt;p&gt;The &lt;a href="https://hexdocs.pm/ecto/Ecto.Repo.html#c:prepare_query/3" target="_blank"&gt;&lt;code&gt;prepare_query&lt;/code&gt;&lt;/a&gt; callback was introduced in September of 2019. You
-can define a function (&lt;code&gt;prepare_query&lt;/code&gt;) in your &lt;code&gt;Application.Repo&lt;/code&gt; module. The function is invoked before a query is executed, and you
-are provided the full query structure as well as some metadata.&lt;/p&gt;
-
-&lt;p&gt;With &lt;code&gt;prepare_query&lt;/code&gt;, you can inspect the query or even modify it. The Ecto documentation gives an example where a Repo filters out
-&amp;ldquo;soft deleted&amp;rdquo; records unless the user is an admin. It looks like this:&lt;/p&gt;
-
-&lt;pre&gt;&lt;code class="elixir"&gt;# From https://hexdocs.pm/ecto/Ecto.Repo.html#c:prepare_query/3
-
-@impl true
-def prepare_query(_operation, query, opts) do
-  if opts[:admin] do
-    {query, opts}
-  else
-    query = from(x in query, where: is_nil(x.deleted_at))
-    {query, opts}
-  end
-end
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;We can use this to detect whether a query has tenancy set correctly. We won&amp;rsquo;t actually modify the query in this post, due to
-concerns I have with how that approach removes multi-tenancy awareness.&lt;/p&gt;
-
-&lt;p&gt;In order to get started, we&amp;rsquo;ll need to define a function that shows us the &lt;code&gt;Ecto.Query&lt;/code&gt; structure. Let&amp;rsquo;s do that next.&lt;/p&gt;
-
-&lt;h2&gt;Understanding Ecto Query Structure from Inspect Protocol&lt;/h2&gt;
-
-&lt;p&gt;In order to get started with a runnable example, I modified
-&lt;a href="https://github.com/sb8244/ecto_tenancy_enforcer/blob/master/test/support/tenancy/repo.ex" target="_blank"&gt;&lt;code&gt;test/support/tenancy/repo.ex&lt;/code&gt;&lt;/a&gt;
-by replacing &lt;code&gt;prepare_query&lt;/code&gt; with the following empty function.&lt;/p&gt;
-
-&lt;pre&gt;&lt;code class="elixir"&gt;  def prepare_query(_operation, query, opts) do
-    IO.inspect query
-    {query, opts}
-  end
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;I can then run the test &lt;code&gt;&amp;quot;valid tenancy is only condition&amp;quot;&lt;/code&gt; with &lt;code&gt;mix test test/integration/prepare_test.exs:26&lt;/code&gt;, and see the following
-output:&lt;/p&gt;
-
-&lt;pre&gt;&lt;code&gt;➜  ecto_tenancy_enforcer git:(master) ✗ mix test test/integration/prepare_test.exs:26
-#Ecto.Query&amp;lt;from s0 in &amp;quot;schema_migrations&amp;quot;, lock: &amp;quot;FOR UPDATE&amp;quot;,
- select: type(s0.version, :integer)&amp;gt;
-Including tags: [line: &amp;quot;26&amp;quot;]
-Excluding tags: [:test]
-
-#Ecto.Query&amp;lt;from c0 in Tenancy.Company, where: c0.tenant_id == 1, select: c0&amp;gt;
-.
-
-Finished in 0.2 seconds
-43 tests, 0 failures, 42 excluded
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;That&amp;rsquo;s not quite helpful, because the &lt;code&gt;Ecto.Query&lt;/code&gt; is printed out in text form. We can add &lt;code&gt;structs: false&lt;/code&gt; to the &lt;code&gt;IO.inspect&lt;/code&gt; call
-and we get a different result.&lt;/p&gt;
-
-&lt;pre&gt;&lt;code&gt;%{
-  __struct__: Ecto.Query,
-  aliases: %{},
-  assocs: [],
-  combinations: [],
-  distinct: nil,
-  from: %{
-    __struct__: Ecto.Query.FromExpr,
-    as: nil,
-    hints: [],
-    prefix: nil,
-    source: {&amp;quot;companies&amp;quot;, Tenancy.Company}
-  },
-  group_bys: [],
-  havings: [],
-  joins: [],
-  limit: nil,
-  lock: nil,
-  offset: nil,
-  order_bys: [],
-  prefix: nil,
-  preloads: [],
-  select: %{
-    __struct__: Ecto.Query.SelectExpr,
-    expr: {:&amp;amp;, [], [0]},
-    fields: nil,
-    file: &amp;quot;/Users/stephenbussey/src/ecto_tenancy_enforcer/deps/ecto/lib/ecto/query/planner.ex&amp;quot;,
-    line: 814,
-    params: [],
-    take: %{}
-  },
-  sources: nil,
-  updates: [],
-  wheres: [
-    %{
-      __struct__: Ecto.Query.BooleanExpr,
-      expr: {:==, [],
-       [
-         {{:., [], [{:&amp;amp;, [], [0]}, :tenant_id]}, [], []},
-         %{
-           __struct__: Ecto.Query.Tagged,
-           tag: nil,
-           type: {0, :tenant_id},
-           value: 1
-         }
-       ]},
-      file: &amp;quot;/Users/stephenbussey/src/ecto_tenancy_enforcer/test/integration/prepare_test.exs&amp;quot;,
-      line: 27,
-      op: :and,
-      params: []
-    }
-  ],
-  windows: [],
-  with_ctes: nil
-}
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;Alright, now we have the actual struct that we can work with. We are capable of writing a query, inspecting the struct, and then figuring
-out how to walk / enforce that query. If we continued with TDD at this point, we&amp;rsquo;d eventually hit a snag. &lt;code&gt;Ecto.Query&lt;/code&gt; represents
-referenced tables (joins, some wheres) with a positional index system. However, the structure doesn&amp;rsquo;t include
-the list of positional references&amp;mdash;you have to build it yourself.&lt;/p&gt;
-
-&lt;p&gt;This led to a bit of a pickle, because it&amp;rsquo;s not documented anywhere and is considered an internal query structure. However, we know
-of at least one place that knows how to resolve a positional index into a table / module name (Ecto.Query inspect). Let&amp;rsquo;s find that
-and see what it&amp;rsquo;s doing.&lt;/p&gt;
-
-&lt;p&gt;A search for &lt;code&gt;defimpl&lt;/code&gt; in Ecto brings us to &lt;a href="https://github.com/elixir-ecto/ecto/blob/b3ee240e91deecfd6d8727946bfc8ed5de752e4f/lib/ecto/query/inspect.ex#L21" target="_blank"&gt;this line&lt;/a&gt;,
-which is the implementation of &lt;code&gt;Inspect&lt;/code&gt; for &lt;code&gt;Ecto.Query&lt;/code&gt;. In particular, the following code is of interest to us:&lt;/p&gt;
-
-&lt;pre&gt;&lt;code class="elixir"&gt;  defp to_list(query) do
-    names =
-      query
-      |&amp;gt; collect_sources
-      |&amp;gt; generate_letters
-      |&amp;gt; generate_names
-      |&amp;gt; List.to_tuple()
-
-    ...
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;With this lead, it&amp;rsquo;s possible to use these same functions to create a positional index lookup. You can see a finished example of this
-in &lt;a href="https://github.com/sb8244/ecto_tenancy_enforcer/blob/master/lib/ecto_tenancy_enforcer/source_collector.ex" target="_blank"&gt;&lt;code&gt;EctoTenancyEnforcer.SourceCollector&lt;/code&gt;&lt;/a&gt;. I modified this to return the schema module name, rather than a letter or table name, so that I could use my
-&lt;code&gt;enforced_schemas&lt;/code&gt; option to check if a referenced table needs checked or not.&lt;/p&gt;
-
-&lt;p&gt;We have about as much as we&amp;rsquo;re going to get out of Ecto. At this point, it&amp;rsquo;s possible to jump in and start coding a query verifier to
-do whatever you want. I found myself still a bit lost at this point, but I did know what I wanted to pass / fail. I&amp;rsquo;ll walk through
-the steps I took to test drive a query enforcer.&lt;/p&gt;
-
-&lt;h2&gt;Test Driving EctoTenancyEnforcer&lt;/h2&gt;
-
-&lt;p&gt;I don&amp;rsquo;t practice test driven development often, but I find it valuable when I have no clue what the solution is going to be, but I
-know what I want it to look like. That is the case in a query enforcer, because it&amp;rsquo;s easy to write out queries that should pass and
-fail into a test suite. I can then go one-by-one to make the incorrect ones fail, while still having the valid ones pass.&lt;/p&gt;
-
-&lt;p&gt;I started with a set of very simple tests, like so:&lt;/p&gt;
-
-&lt;pre&gt;&lt;code class="elixir"&gt;test &amp;quot;no filters at all&amp;quot; do
-  assert_raise(TenancyViolation, fn -&amp;gt;
-    Repo.all(Company)
-  end)
-end
-
-test &amp;quot;valid tenancy is only condition&amp;quot; do
-  valid = from c in Company, where: c.tenant_id == 1
-  assert Repo.all(valid) |&amp;gt; length == 1
-end
-&lt;/code&gt;&lt;/pre&gt;
-
-&lt;p&gt;I started with these to build some simple confidence. Once they were passing, I listed out about 40 queries that I knew should work
-or not work. I chipped my way through these and eventually found the patterns in the &lt;code&gt;Ecto.Query&lt;/code&gt; struct that led to fairly clean code to
-walk them.&lt;/p&gt;
-
-&lt;p&gt;The final result can be seen in the &lt;a href="https://github.com/sb8244/ecto_tenancy_enforcer/blob/master/lib/ecto_tenancy_enforcer/query_verifier.ex" target="_blank"&gt;&lt;code&gt;EctoTenancyEnforcer.QueryVerifier&lt;/code&gt;&lt;/a&gt; module. I&amp;rsquo;m sure that there are cases I missed in my TDD, but I&amp;rsquo;m happy enough with this to
-use it in production applications. I&amp;rsquo;ll add new tests as cases are encountered in the wild.&lt;/p&gt;
-
-&lt;h2&gt;Wrapping Up&lt;/h2&gt;
-
-&lt;p&gt;Ecto&amp;rsquo;s &lt;code&gt;prepare_query&lt;/code&gt; callback is incredibly powerful for query inspection and modification. It&amp;rsquo;s a bit dense to get started with,
-due to the &lt;code&gt;Ecto.Query&lt;/code&gt; structure being undocumented, but TDD helped me out significantly. The &lt;code&gt;Ecto.Query&lt;/code&gt; walking is undocumented,
-but I&amp;rsquo;m anticipating stability in the Query structure going into the future. That may or may not pan out, but I think it&amp;rsquo;s a decent
-bet.&lt;/p&gt;
-
-&lt;p&gt;If you&amp;rsquo;re looking for tenancy enforcement in Ecto queries, try out &lt;a href="https://github.com/sb8244/ecto_tenancy_enforcer" target="_blank"&gt;EctoTenancyEnforcer&lt;/a&gt;.
-You can refer to this repo as a complete example of query enforcement.&lt;/p&gt;
-
-&lt;h2&gt;The Book Plug&lt;/h2&gt;
-
-&lt;p&gt;My book &amp;ldquo;Real-Time Phoenix: Build Highly Scalable Systems with Channels&amp;rdquo; is now in beta
-through &lt;a href="https://pragprog.com/titles/sbsockets/real-time-phoenix/" target="_blank"&gt;The Pragmatic Bookshelf&lt;/a&gt;. This book explores using Phoenix Channels, GenStage, and more to build
-real-time applications in Elixir. The first draft has been completed for a little bit and the book should be in production by
-February, with print coming at the end of the production process.&lt;/p&gt;
-
-&lt;div style="text-align: center"&gt;
-  &lt;a href="https://pragprog.com/titles/sbsockets/real-time-phoenix/" target="_blank"&gt;
-    &lt;img src="/images/sbsockets.jpg" alt="Real-Time Phoenix by The Pragmatic Bookshelf" height="300px" style="border: 1px solid #ccc" /&gt;
-  &lt;/a&gt;
-&lt;/div&gt;
 </content>
   </entry>
 </feed>
